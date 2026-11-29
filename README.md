@@ -8,12 +8,12 @@ small SH-1 programs, called modules, and run jobs on them while the drive keeps 
 It holds:
 
 - A card firmware in SH-1 assembly, with a second version in C written to be read.
-- Five modules for it: a PRS decompressor, a vertex transform, an XTEA cipher, a particle mover,
-  and one that times the SH-1's instructions kind by kind.
+- Six modules for it: a PRS decompressor, a vertex transform, an XTEA cipher, a particle mover,
+  one that times the SH-1's instructions kind by kind, and one that reads the CD-block ROM.
 - An SH-2 client for the firmware's commands, and a dispatch that hands jobs to the slave SH-2 and
   to the SH-1 alike.
 - Three discs that use them, and nine check programs.
-- A disc extension that installs the card firmware from the disc, and four discs that use it on a
+- A disc extension that installs the card firmware from the disc, and five discs that use it on a
   console without the card.
 
 The demo runs in an emulator: a
@@ -72,7 +72,7 @@ module may call, and the limits.
 | Path | Contents |
 | --- | --- |
 | `src/card-firmwares/` | The card firmware in assembly and in C, and a minimal firmware that reports its identity and runs a ping job. |
-| `src/modules-asm/` | The five modules. `transform-module.s` carries the notes on SH-1 assembly. |
+| `src/modules-asm/` | The six modules. `transform-module.s` carries the notes on SH-1 assembly. |
 | `src/sh1-client/` | The SH-2's side of the firmware's commands, with the transfers through the data port. |
 | `src/dispatch/` | Jobs on the slave SH-2 and the SH-1 behind one interface. |
 | `src/shell/` | The frame the scroller runs in: text rows, the pad and the toggle. |
@@ -161,7 +161,7 @@ The `.cue` and `.iso` land beside the check's source. `disc-extension-check` has
 
 ## Discs without the card
 
-Four discs under `tests/` run on a console with no MPEG card. Each disc's header names
+Five discs under `tests/` run on a console with no MPEG card. Each disc's header names
 `src/disc-extensions/firmware-boot-asm/` as its disc extension, which the stock firmware runs after
 each accepted disc check. It copies the card firmware to where a card load puts it and marks a card
 present, so 93 turns the firmware on as it would a card's.
@@ -172,9 +172,10 @@ present, so 93 turns the firmware on as it would a card's.
 | `disc-bench` | The benchmark, its dispatch built with `DISPATCH_FIRMWARE_FROM_DISC`, which skips the card load. |
 | `disc-particles` | Particles moved by the master, the slave and the SH-1, each on particles of its own, alone and then all three at once, each one's rate together given as a share of its rate alone. A check then compares the three's checksums after the same steps. Nothing crosses the data port. |
 | `disc-sh1-timing` | The cycles the SH-1 takes over each kind of instruction in a module's code, timed on its own clock: 15 kinds, 256 of each, with the drive idle, while it streams into a partition, and while the master also takes those sectors through the data port. |
+| `disc-rom-dump` | The CD-block firmware's ROM, read by the SH-1 in two jobs. The first gives its CRC-32, shown with the revision it matches (CDB104, CDB105, CDB106 or YGR022) or none. The second copies the 64 KB through the data port into the master's work RAM. The screen shows the copy's first 40 bytes and its address, with its own CRC-32 checked against the SH-1's. |
 
 - At boot each disc sends E0 to check the disc again, so the extension runs for it whatever booted
-  before it. A text row near the top shows E1's result, the CD block revision the extension sets
+  before it. A text row shows E1's result, the CD block revision the extension sets
   (B0) and the hardware flag, or the step that failed.
 - The stock firmware runs a disc's extension only for a disc its own check accepts. A burned disc
   therefore needs a drive that passes that check, such as an optical drive emulator.
@@ -184,6 +185,8 @@ present, so 93 turns the firmware on as it would a card's.
 - `disc-sh1-timing` runs on a console with MODE in place of the drive. Its figures are in the
   CD-block firmware documentation's
   [running speed](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/sh1-execution/mechanisms.md#running-speed).
+- `disc-rom-dump` leaves the whole firmware in `rom_copy`, at the address its screen gives, for a
+  program to save wherever a console can store it.
 - E0's card load runs the card checks against the empty slot. They fail and clear the firmware, so
   these discs never send it.
 - Each has its own script, run from this directory: `python tests/disc-scroller/craft.py`, and
