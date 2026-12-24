@@ -10,6 +10,8 @@ It holds:
 - A card firmware in SH-1 assembly, with a second version in C written to be read.
 - Six modules for it: a PRS decompressor, a vertex transform, an XTEA cipher, a particle mover,
   one that times the SH-1's instructions kind by kind, and one that reads the CD-block ROM.
+- Two experimental versions of the card firmware that run modules about twice as fast and are not
+  stable ([faster extensions](#experimental-faster-extensions)).
 - An SH-2 client for the firmware's commands, and a dispatch that hands jobs to the slave SH-2 and
   to the SH-1 alike.
 - Three discs that use them, and nine check programs.
@@ -67,11 +69,14 @@ The header comments of `src/card-firmwares/card-firmware-asm/card-firmware.s` an
 `src/sh1-client/sh1-client.h` are the contract: the commands, the package format, the services a
 module may call, and the limits.
 
+[Adding the SH-1 to a game](docs/adding-to-a-game.md) shows how to build the extension, put it on a
+game's disc, write a module of your own and run its jobs.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `src/card-firmwares/` | The card firmware in assembly and in C, and a minimal firmware that reports its identity and runs a ping job. |
+| `src/card-firmwares/` | The card firmware in assembly and in C, the assembly one's two experimental versions, and a minimal firmware that reports its identity and runs a ping job. |
 | `src/modules-asm/` | The six modules. `transform-module.s` carries the notes on SH-1 assembly. |
 | `src/sh1-client/` | The SH-2's side of the firmware's commands, with the transfers through the data port. |
 | `src/dispatch/` | Jobs on the slave SH-2 and the SH-1 behind one interface. |
@@ -80,6 +85,7 @@ module may call, and the limits.
 | `src/disc-extensions/` | SH-1 extensions loaded from a disc: a probe, and the card firmware's bootstrap. |
 | `tests/` | The check programs, each a disc that prints a line per step, and the discs without the card. |
 | `tools/` | Build steps in Python: the card ROM, module packages, the benchmark's data, the cipher. |
+| `docs/` | How to add the extension and jobs of your own to a game. |
 | `docker/` | Builds Beetle Saturn with the emulator library and runs discs headless, with the headless runner's source. |
 | `beetle-saturn/` | The Beetle Saturn fork, a submodule, with the emulator library as its own submodule. |
 
@@ -192,6 +198,29 @@ present, so 93 turns the firmware on as it would a card's.
 - Each has its own script, run from this directory: `python tests/disc-scroller/craft.py`, and
   likewise for the others. `disc-bench` takes the benchmark's file from `build.py`, which runs
   first. Run them without `--card`.
+
+## Experimental: faster extensions
+
+Two versions of the card firmware run the SH-1 about twice as fast. They are considered unstable.
+
+| Folder in `src/card-firmwares/` | What it does | Gain |
+| --- | --- | --- |
+| `card-firmware-bus-asm/` | Puts the CD buffer's DRAM, which modules run from, on a shorter cycle. Works for any module, unchanged. | 1.8 to 2.0 times |
+| `card-firmware-onchip-asm/` | Adds a service that copies a routine of up to 140 bytes into the SH-1's on-chip RAM. A module has to call it. | 2.0 to 2.2 times, for that routine |
+
+On one console with MODE, the particle module ran 1.9 times as fast at the same DRAM setting and 2.2 times with its loop on-chip.
+
+- `card-firmware-bus-asm/` gives the DRAM about half the time to answer that the stock firmware
+  does. Whether every board's DRAM keeps up is unknown. On one that does not, results are wrong or
+  the CD block stops answering.
+- Its setting covers the stock firmware's own accesses too, and stays after the disc. Turn the
+  console off when done.
+- `card-firmware-onchip-asm/` puts the routine in 140 bytes of on-chip RAM that the stock firmware
+  does not appear to use, in any of its four known revisions. If it does use them, the CD block can
+  crash.
+- Both are expected to work on all four: CDB104, CDB105, CDB106 and YGR022. They run on each in the
+  emulator, which takes any DRAM setting, so it does not show whether a board keeps up.
+- [Adding the SH-1 to a game](docs/adding-to-a-game.md#build-the-extension) builds either one.
 
 ## Limits
 

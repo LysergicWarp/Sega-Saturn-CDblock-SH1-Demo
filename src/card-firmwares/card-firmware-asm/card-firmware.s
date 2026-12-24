@@ -170,7 +170,19 @@
     .equ    package_most, 8                 ! the sectors a package takes
     .equ    header_bytes, 32
     .equ    stack_most, 32                  ! the stack bytes a module may use
+! ../card-firmware-bus-asm/ and ../card-firmware-onchip-asm/ build this file with bus_short or
+! onchip_service defined, which adds the blocks under those names.
+    .ifdef  onchip_service
+    .equ    service_count, 6
+    .equ    onchip_start, 0x0f0007b4        ! on-chip RAM that the ROM leaves unused
+    .equ    onchip_bytes, 140
+    .else
     .equ    service_count, 5
+    .endif
+    .ifdef  bus_short
+    .equ    bus_wcr1, 0x05ffffa2
+    .equ    bus_dcr_at, 6                   ! DCR's offset from WCR1
+    .endif
 
 ! The job, which only task 9 uses, by offset from resident_job.
     .equ    job_pass, 0                     ! the passes so far
@@ -291,6 +303,14 @@ resident_activate:
     mov.w   @(12,r1),r0
     add     #1,r0
     mov.w   r0,@(12,r1)
+    .ifdef  bus_short
+! The short DRAM cycle, DCR first, then WCR1.
+    mov.l   bus_address,r1
+    mov.w   bus_dcr_short,r0
+    mov.w   r0,@(bus_dcr_at,r1)
+    mov.w   bus_wcr1_short,r0
+    mov.w   r0,@r1
+    .endif
     mov.l   rom_activate,r0
     mov.l   @r0,r0
     jmp     @r0
@@ -619,7 +639,17 @@ resident_return:
     rts
     nop
 
+    .ifdef  bus_short
+bus_dcr_short:
+    .word   0x5d00
+bus_wcr1_short:
+    .word   0xfdfd
+    .endif
     .balign 4
+    .ifdef  bus_short
+bus_address:
+    .long   bus_wcr1
+    .endif
 load_rom_table:
     .long   0x0000f938
 state_address:
@@ -859,6 +889,44 @@ rom_filter_address:
     .long   rom_filter
 rom_slot_address:
     .long   rom_slot
+
+    .ifdef  onchip_service
+! Service 6, r4 a routine's address and r5 its bytes, both multiples of 4: the routine copied
+! on-chip, and its address there. 0 with nothing copied when it does not fit or is not aligned.
+service_on_chip:
+    mov.w   onchip_most,r0
+    cmp/hi  r0,r5
+    bt      service_on_chip_refused
+    mov     r4,r0
+    or      r5,r0
+    tst     #3,r0
+    bf      service_on_chip_refused
+    mov.l   onchip_address,r1
+
+service_on_chip_next:
+    tst     r5,r5
+    bt      service_on_chip_done
+    mov.l   @r4+,r0
+    mov.l   r0,@r1
+    add     #4,r1
+    bra     service_on_chip_next
+    add     #-4,r5
+
+service_on_chip_done:
+    mov.l   onchip_address,r0
+    rts
+    nop
+
+service_on_chip_refused:
+    rts
+    mov     #0,r0
+
+onchip_most:
+    .word   onchip_bytes
+    .balign 4
+onchip_address:
+    .long   onchip_start
+    .endif
 
 ! The load's first pass, with r4 the argument: the package's sectors, then its header.
 load_start:
@@ -1359,6 +1427,9 @@ service_table:
     .long   service_take
     .long   service_file
     .long   service_give_back
+    .ifdef  onchip_service
+    .long   service_on_chip
+    .endif
 
 ! CRC-32's reflected polynomial 0xedb88320 applied to each four-bit value.
 crc_table:
