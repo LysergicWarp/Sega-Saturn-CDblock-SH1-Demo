@@ -34,6 +34,10 @@
 /* 51s before the wait for a job's first sector gives up. */
 #define FILE_POLLS 0x10000UL
 
+/* Passes of an empty loop between two of those 51s. Without the pause the SH-1 has no time to run
+ * the job. */
+#define FILE_PAUSE 256
+
 /* Frames to wait after 04, after a stop before its output is counted again, for a card load and
  * for a disc check. */
 #define RESTART_FRAMES 30
@@ -298,6 +302,10 @@ stop_during_job(uint8_t handle)
         /* 0xFFFF, no answer, ends the polls too */
         for (uint32_t i = 0; (i < FILE_POLLS) && (filed == 0); i++) {
                 filed = sectors_in(OUTPUT);
+
+                for (uint32_t n = 0; n < FILE_PAUSE; n++) {
+                        __asm__ volatile ("nop");
+                }
         }
 
         step("first sector", (filed != 0) && (filed != 0xFFFF));

@@ -506,6 +506,9 @@ The client and the game's own CD library use the same registers, so they take tu
   or the slave.
 - Leave partition 0 and filter 0 to libyaul. Its file reads empty partition 0 first.
 - Call `cd_block_init()` only once. It empties every partition.
+- Do not send commands in a loop without a pause. Each one interrupts the SH-1, and with the next
+  one already waiting the SH-1 does not serve the drive, so no sector arrives. Wait for a `HIRQ`
+  flag, as `sh1_read()` and `sh1_wait()` do, or ask once a frame.
 - Finish a transfer before the next command. `sh1_put()` and `sh1_get()` do, and
   `sh1_put_start()` and `sh1_get_start()` need `sh1_transfer_end()`.
 - While a job runs beside file reads, ask with `sh1_status()`. A library can clear the flag that

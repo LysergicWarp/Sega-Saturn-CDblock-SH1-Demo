@@ -42,6 +42,7 @@
 /* The CD block's interrupt flags (HIRQ). */
 #define SH1_CMOK 0x0001
 #define SH1_DRDY 0x0002
+#define SH1_CSCT 0x0004
 #define SH1_ESEL 0x0040
 #define SH1_EHST 0x0080
 #define SH1_ECPY 0x0100
@@ -176,10 +177,12 @@ bool sh1_move(uint8_t partition, uint16_t position, uint16_t count, uint8_t filt
  *
  * - 30 connects the drive's output (CD device 0) to filter.
  * - 10 plays from fad for count sectors.
- * - 51 is asked for the partition's sector count until it holds count more than before.
+ * - 51 is asked for the partition's sector count, and again each time CSCT says a sector was
+ *   filed, until it holds count more than before.
  *
  * True once they have all arrived, the drive left connected to filter. Waits some seconds at
- * most. A read that gives up disconnects the drive, so no sector arrives after it.
+ * most for each sector. A read that gives up disconnects the drive, so no sector arrives after
+ * it.
  */
 bool sh1_read(uint8_t filter, uint32_t fad, uint16_t count);
 

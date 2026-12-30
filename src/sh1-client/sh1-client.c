@@ -11,9 +11,6 @@
 /* Polls of HIRQ before a wait gives up, some seconds. */
 #define WAIT_POLLS 0x1000000UL
 
-/* 51s before a disc read gives up, some seconds. */
-#define READ_POLLS 0x40000UL
-
 uint16_t sh1_answer[4];
 uint8_t sh1_protocol;
 
@@ -338,8 +335,13 @@ sh1_read(uint8_t filter, uint32_t fad, uint16_t count)
                 return false;
         }
 
-        for (uint32_t i = 0; i < READ_POLLS; i++) {
+        /* The CD block raises CSCT for each sector it files, and reading HIRQ does not interrupt the
+         * SH-1 as a command does. With 51 sent again and again without a pause, the SH-1 does not
+         * serve the drive and no sector arrives. */
+        do {
                 uint16_t now;
+
+                CD_HIRQ = (uint16_t)~SH1_CSCT;
 
                 if (!sh1_sectors(partition, &now)) {
                         break;
@@ -348,7 +350,7 @@ sh1_read(uint8_t filter, uint32_t fad, uint16_t count)
                 if ((uint16_t)(now - before) >= count) {
                         return true;
                 }
-        }
+        } while (wait_flags(SH1_CSCT));
 
         sh1_disconnect();
 
