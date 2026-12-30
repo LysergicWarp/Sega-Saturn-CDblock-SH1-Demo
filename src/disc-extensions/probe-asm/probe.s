@@ -79,9 +79,12 @@ entry_vector_bytes:
 entry_irq6_offset:
     .word   0x0118
 
-! Task 6 resumes here instead of at 0x2798, after the kernel has taken its message into r11. Count
+! Task 6 resumes here instead of in the ROM, after the kernel has taken its message into r11. Count
 ! it and update the high nibble, then continue at the ROM's only task 6 wait continuation. Task 6
 ! reads only r11 there, so r0..r3 are free.
+!
+! The continuation is at 0x2798 in CDB104 and CDB105 and at 0x27a8 in CDB106 and YGR022. In all four
+! it is 0x858 bytes past the ROM's IRQ6 handler, so its address comes from the ROM's IRQ6 vector.
     .balign 4
 probe_task6:
     mov.l   task6_counters,r1
@@ -97,7 +100,10 @@ probe_task6:
     and     r3,r0
     or      r2,r0
     mov.b   r0,@r1
-    mov.l   task6_continue,r1
+    mov.l   task6_rom_vector,r1
+    mov.l   @r1,r1
+    mov.l   task6_continue,r0
+    add     r0,r1
     jmp     @r1
     nop
 
@@ -106,8 +112,10 @@ task6_counters:
     .long   probe_counters
 task6_revision:
     .long   revision_address
+task6_rom_vector:
+    .long   0x00000118
 task6_continue:
-    .long   0x00002798
+    .long   0x00000858              ! from the IRQ6 handler to the continuation
 
 ! IRQ6 enters through the probe's vector table. Count it and update the low nibble, then jump to
 ! the handler named by the ROM vector with every register and the stack as the interrupt left them.
