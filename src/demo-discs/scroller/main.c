@@ -15,8 +15,8 @@
  *
  * - Raw: its two sectors cross the data port as they are, so the picture shows as noise.
  * - SH-1: its sectors move inside the CD block into the SH-1's input partition, and a job for the
- *   card ROM library's cipher module decrypts them into the output partition, which crosses the
- *   data port. The SH-2 checks the strip against the checksum table built into the program.
+ *   cipher module decrypts them into the output partition, which crosses the data port. The SH-2
+ *   checks the strip against the checksum table built into the program.
  *
  * The same bytes cross the data port either way, only the decryption differs. A flip of the toggle
  * changes the strips fetched from then on, so the change sweeps in from the right edge.
@@ -26,9 +26,10 @@
  * checked, and all drawn. A failed take from the read-ahead's partition stops the stream, as does
  * STALL_FRAMES with no strip while the scroll waits, and the status line says so.
  *
- * At boot the disc checks that the card ROM's library has the cipher module and that its copy is
- * whole, the way a game checks for what it needs before it starts. Without it the SH-1 takes no
- * strips, and the status line says why: no cipher, or a bad one.
+ * The disc brings all its SH-1 code: the extension that runs jobs and the cipher module, both built
+ * into this program. At boot sh1_extension_start() hands the extension to the loader, which this
+ * disc's header or an MPEG card puts on the SH-1, and the extension then loads the module. Without
+ * one of them the SH-1 takes no strips, and the status line says why.
  */
 
 #include <yaul.h>
@@ -74,6 +75,12 @@
  * longwords. libyaul's bin2o aligns a built-in asset to 4 bytes. */
 extern const uint32_t asset_strip_table[];
 
+/* The extension's package, whole sectors, and the cipher module's. */
+extern const uint8_t asset_extension[];
+extern const uint8_t asset_extension_end[];
+extern const uint8_t asset_cipher[];
+extern const uint8_t asset_cipher_end[];
+
 static const shell_game_t game = {
         .name = "Streamed scroller",
         .description = "XTEA strips off disc, SH-1 decrypts",
@@ -81,15 +88,17 @@ static const shell_game_t game = {
 };
 
 /* A strip's sectors cross the data port into this by DMA, so it is aligned for that and for the
- * cache purge over it. */
+ * cache purge over it. The cipher module's package is put from it too, padded to whole sectors. */
 static uint8_t strip_buffer[STRIP_SECTORS * SH1_SECTOR_BYTES] __aligned(16);
 
 static uint32_t file_fad;
 static uint32_t strips;
 static bool sh1_up;
 
-/* Why the SH-1 takes no strips, for the status line: no card firmware, or a card ROM whose library
- * lacks the cipher module or holds a damaged copy. */
+/* The cipher module's handle, which its load gives. */
+static uint8_t cipher;
+
+/* Why the SH-1 takes no strips, for the status line. */
 static const char *sh1_down = "No SH-1";
 
 /* Set when taking a strip from the read-ahead's partition fails (63 or the 06 that ends it, 66,
@@ -152,6 +161,43 @@ file_find(void)
         }
 
         return (file_fad != 0) && (strips != 0);
+}
+
+/* The SH-1 up: the extension started, then the cipher module loaded into it, its handle kept. */
+static bool
+sh1_bring_up(void)
+{
+        const uint32_t bytes = (uint32_t)(asset_cipher_end - asset_cipher);
+        sh1_job_t job;
+
+        switch (sh1_extension_start(INPUT, asset_extension,
+            (uint16_t)((asset_extension_end - asset_extension) / SH1_SECTOR_BYTES))) {
+        case SH1_EXTENSION_NO_LOADER:
+                return false;
+        case SH1_EXTENSION_REFUSED:
+                sh1_down = "Extension refused";
+                return false;
+        default:
+                break;
+        }
+
+        sh1_down = "No cipher";
+
+        if (bytes > sizeof(strip_buffer)) {
+                return false;
+        }
+
+        memset(strip_buffer, 0, sizeof(strip_buffer));
+        memcpy(strip_buffer, asset_cipher, bytes);
+
+        if (!sh1_module_load(INPUT, strip_buffer,
+                (uint16_t)((bytes + SH1_SECTOR_BYTES - 1) / SH1_SECTOR_BYTES), ++fetch.id, &job)) {
+                return false;
+        }
+
+        cipher = (uint8_t)job.result;
+
+        return true;
 }
 
 static uint32_t
@@ -268,7 +314,7 @@ decrypt_start(void)
         const uint32_t argument = ((uint32_t)INPUT << 24) | ((uint32_t)OUTPUT << 16) |
             (drawn % strips);
 
-        if (!sh1_submit(SH1_LIBRARY_CIPHER, ++fetch.id, argument)) {
+        if (!sh1_submit(cipher, ++fetch.id, argument)) {
                 (void)sh1_delete(INPUT, 0, 0xFFFF);
                 strip_failed();
                 return true;
@@ -390,35 +436,13 @@ main(void)
 
         const bool found = file_find();
 
-        /* The SH-1 up: E0 loads the card firmware from the MPEG card, 93 turns it on, AD checks
-         * it is ours. Then 48 connects each filter to the partition of the same number, and 30
-         * the drive's output to the read-ahead's filter */
-        uint16_t activations;
+        /* 48 connects each filter to the partition of the same number, which the SH-1's start puts
+         * its packages through. Then 30 connects the drive's output to the read-ahead's filter */
+        const bool answering = sh1_reset_selector();
 
-        sh1_up = sh1_card_load() && sh1_card_on() && sh1_identity(&activations);
+        sh1_up = answering && sh1_bring_up();
 
-        /* The boot check: the cipher module in the card ROM's library, and its copy whole. A card
-         * with an older library says so here, where otherwise each strip's job would fail one by
-         * one. The check loads the module, so the first strip finds it installed. A firmware
-         * without the check goes on unchecked, and its jobs load the module themselves. */
-        if (sh1_up) {
-                sh1_job_t job;
-
-                switch (sh1_library_check(SH1_LIBRARY_CIPHER, ++fetch.id, &job)) {
-                case SH1_LIBRARY_MISSING:
-                        sh1_up = false;
-                        sh1_down = "No cipher";
-                        break;
-                case SH1_LIBRARY_BAD:
-                        sh1_up = false;
-                        sh1_down = "Bad cipher";
-                        break;
-                default:
-                        break;
-                }
-        }
-
-        if (!found || !sh1_reset_selector() || !sh1_connect(READ)) {
+        if (!found || !answering || !sh1_connect(READ)) {
                 shell_status("%s", found ? "CD block not answering" : FILE_NAME " missing or bad");
 
                 while (true) {

@@ -31,6 +31,10 @@
  * firmware installs. A job's input and output are sectors in partitions. So the SH-2 puts the
  * input in, submits the job, waits for MPED, the flag the firmware raises at a job's end, and gets
  * the output back.
+ *
+ * A program need not find that firmware on a card. It can bring it along as an extension, and then
+ * needs only the loader, a small program that installs one. sh1_extension_start() finds the loader,
+ * wherever it comes from, and hands it the extension.
  */
 
 #ifndef SH1_CLIENT_H
@@ -46,6 +50,7 @@
 #define SH1_ESEL 0x0040
 #define SH1_EHST 0x0080
 #define SH1_ECPY 0x0100
+#define SH1_EFLS 0x0200
 #define SH1_MPED 0x0800
 
 #define SH1_STATUS_REJECT 0xFF
@@ -120,6 +125,39 @@ bool sh1_card_load(void);
 
 /* 93 with bit 0: the loaded card turned on. */
 bool sh1_card_on(void);
+
+/* 93 without it: the card turned off, its code kept. */
+bool sh1_card_off(void);
+
+/* What sh1_extension_start() gives. */
+typedef enum {
+        SH1_EXTENSION_READY,            /* the extension is on and takes jobs */
+        SH1_EXTENSION_NO_LOADER,        /* nothing on this console to load it with */
+        SH1_EXTENSION_REFUSED           /* the loader did not take it, or it did not answer then */
+} sh1_extension_t;
+
+/*
+ * Starts the SH-1 with the program's own extension, from whatever the console offers:
+ *
+ * 1. 93 and AD ask what is loaded. A disc whose header names the loader has it installed by the CD
+ *    block when the disc is accepted, before the program starts.
+ * 2. When nothing answers, E0 loads the MPEG card's code, and 93 and AD ask again. This comes second
+ *    because a try with no card in the slot clears what the disc installed.
+ * 3. When still nothing answers and the disc has passed its check before, it is checked again, for a
+ *    program that something other than the BIOS started. That takes some seconds.
+ * 4. When the loader answers, the extension's package goes to it through partition, and 93 and AD
+ *    turn the extension on. One already there is used as it is.
+ *
+ * - package is tools/package.py --extension's, sectors whole sectors at a 4-byte aligned address.
+ * - Call it a frame or more after libyaul's cd_block_init(), as without one the CD block can stop
+ *   answering, and after sh1_reset_selector(), which connects the filter of the same number to the
+ *   partition. The disc's check ends with another, so nothing else is set up before.
+ * - The partition holds nothing else, and is empty again afterwards, but for a load that never
+ *   ended, which may still read the package.
+ * - A disc change or a CD block reset takes the extension away again. Its modules go with it.
+ * - Without a loader the CD block is left as a program finds it, with any MPEG card turned off.
+ */
+sh1_extension_t sh1_extension_start(uint8_t partition, const void *package, uint16_t sectors);
 
 /*
  * Transfers in two halves, so the SH-2 can work while its DMA controller moves the sectors through

@@ -6,12 +6,14 @@ The image has no Python, so the steps that encode the card ROM and the packages,
 benchmark's data around the image's PRS compressor and that encrypt the card-library disc's file
 for the cipher module, run here. Docker must be running.
 
-Output in dist/ beside this script: card-rom.bin, the card ROM with the modules' library, and the
-discs, each a .cue with its image: cd-block-sh1-demo, the benchmark, card-library, the card
-ROM's modules, and scroller, a streamed picture. The packages stay in src/modules-asm/build/. The
-discs' volume dates are fixed, their program files' dates are the build's. --firmware c puts the
-card firmware's C version in the card ROM instead of the assembly one, built with the SH-1 GCC of
-the Dockerfile here.
+Output in dist/ beside this script: loader-rom.bin, the card ROM that holds only the loader,
+card-rom.bin, the card ROM with the card firmware and the modules' library, and the discs, each a
+.cue with its image: cd-block-sh1-demo, the benchmark, card-library, the card ROM's modules, and
+scroller, a streamed picture. The scroller brings its own extension and module, and the loader too,
+which its header names, so it runs with either card ROM or with none. The packages stay in
+src/modules-asm/build/. The discs' volume dates are fixed, their program files' dates are the
+build's. --firmware c takes the card firmware's C version instead of the assembly one, in the card
+ROM and as the scroller's extension, built with the SH-1 GCC of the Dockerfile here.
 
 usage:
   build.py [--firmware asm|c] [--clean]
@@ -45,6 +47,10 @@ FIRMWARES = {
     'c': HERE / 'src' / 'card-firmwares' / 'card-firmware-c',
 }
 SH1_IMAGE = 'cd-block-sh1-demo/sh1-gcc:13.2.0-1'
+# The loader, for a card ROM and as a disc's file, which the disc's header names
+LOADER = HERE / 'src' / 'loader'
+LOADER_ROM = LOADER / 'build' / 'loader-rom.bin'
+LOADER_FILE = 'SH1LOAD.BIN'
 MODULES = HERE / 'src' / 'modules-asm'
 MODULE_NAMES = ('decompress', 'transform', 'cipher')     # MODULES in its Makefile
 DEMO = HERE / 'src' / 'demo-discs' / 'demo'
@@ -107,6 +113,8 @@ def build(firmware):
     python('payload.py', 'card', directory / 'build' / 'card-firmware.bin', card_rom)
     # The modules in the card ROM too, the library's handles from 251
     python('library.py', card_rom, *packages)
+    make(LOADER)
+    python('payload.py', 'card', LOADER / 'build' / 'loader.bin', LOADER_ROM)
     # The benchmark's disc file and its chunk table, which the demo's Makefile takes
     python('bench.py', 'chunks', BENCH)
     container(DEMO, 'sh', '-c', 'for f in build/bench/chunk-*.bin; do '
@@ -117,11 +125,22 @@ def build(firmware):
     LIBRARY_ENCRYPTED.parent.mkdir(exist_ok=True)
     python('cipher.py', LIBRARY_DEMO / 'main.c', LIBRARY_ENCRYPTED, '--stream', CIPHER_STREAM)
     make(LIBRARY_DEMO)
+    # The scroller's extension, which its Makefile takes, and the loader's file. The image is made
+    # anew each time, as its header changes after make
+    (SCROLLER / 'build').mkdir(exist_ok=True)
+    python('package.py', '--extension', directory / 'build' / 'card-firmware.bin',
+           SCROLLER / 'build' / 'extension.bin')
+    (SCROLLER / 'cd').mkdir(exist_ok=True)
+    python('payload.py', 'encode', LOADER / 'build' / 'disc-loader.bin',
+           SCROLLER / 'cd' / LOADER_FILE)
+    scroller = SCROLLER / f'{SCROLLER_DISC}.iso'
+    scroller.unlink(missing_ok=True)
     make(SCROLLER)
+    python('header.py', scroller, LOADER_FILE)
     DIST.mkdir(exist_ok=True)
-    for path in (card_rom, DEMO / f'{DISC}.iso', DEMO / f'{DISC}.cue',
+    for path in (LOADER_ROM, card_rom, DEMO / f'{DISC}.iso', DEMO / f'{DISC}.cue',
                  LIBRARY_DEMO / f'{LIBRARY_DISC}.iso', LIBRARY_DEMO / f'{LIBRARY_DISC}.cue',
-                 SCROLLER / f'{SCROLLER_DISC}.iso', SCROLLER / f'{SCROLLER_DISC}.cue'):
+                 scroller, SCROLLER / f'{SCROLLER_DISC}.cue'):
         shutil.copy2(path, DIST / path.name)
         print(f'{DIST / path.name}: {path.stat().st_size} bytes')
 
@@ -130,7 +149,7 @@ def clean():
     # Each Makefile's clean needs only make, which the yaul image has. What it leaves goes in the
     # container too, whose root made it: build/ with the steps' data, the disc's files in cd/ and
     # its audio tracks
-    for directory in (*FIRMWARES.values(), MODULES, DEMO, LIBRARY_DEMO, SCROLLER):
+    for directory in (*FIRMWARES.values(), LOADER, MODULES, DEMO, LIBRARY_DEMO, SCROLLER):
         make(directory, 'clean')
         container(directory, 'rm', '-rf', 'build', 'cd', 'audio-tracks')
     shutil.rmtree(DIST, ignore_errors=True)

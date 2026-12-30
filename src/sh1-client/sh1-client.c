@@ -103,6 +103,12 @@ sh1_card_on(void)
         return sh1_command(0x9300, 0x0001, 0x0000, 0x0000, SH1_MPED);
 }
 
+bool
+sh1_card_off(void)
+{
+        return sh1_command(0x9300, 0x0000, 0x0000, 0x0000, SH1_MPED);
+}
+
 /* CHCRn, DMA channel n's control register: TE, bit 1, is set once its count runs out. */
 #define DMAC_CHCR(n) (*(volatile uint32_t *)(0xFFFFFF8CUL + 0x10UL * (n)))
 #define DMAC_TE 0x00000002UL
@@ -460,6 +466,114 @@ sh1_module_load(uint8_t partition, const void *package, uint16_t sectors, uint16
         }
 
         return sh1_delete(partition, 0, 0xFFFF) && (job->state == SH1_JOB_DONE);
+}
+
+/* What answers on the card's commands. */
+typedef enum {
+        LOADED_NOTHING,         /* nothing loaded, or a card's code that is not ours */
+        LOADED_LOADER,
+        LOADED_EXTENSION
+} loaded_t;
+
+/* Turns on what is loaded and asks what it is. 93 is rejected when nothing is. */
+static loaded_t
+loaded(void)
+{
+        uint16_t activations;
+
+        if (!sh1_card_on()) {
+                return LOADED_NOTHING;
+        }
+
+        if (sh1_identity(&activations)) {
+                return LOADED_EXTENSION;
+        }
+
+        /* The loader answers "DOSB". Its commands never change, so any version of it will do */
+        if (sh1_command(0xAD00, 0x0000, 0x0000, 0x0000, 0) && accepted() &&
+            (sh1_answer[2] == 0x444F) && (sh1_answer[3] == 0x5342)) {
+                return LOADED_LOADER;
+        }
+
+        /* E0 is rejected while a card is on */
+        (void)sh1_card_off();
+
+        return LOADED_NOTHING;
+}
+
+/*
+ * Checks the disc again, which has the CD block run the disc extension its header names, the loader's
+ * here. Only a disc that has passed is checked, as E1 tells, since a failed check stops all reads.
+ * True when the check has ended, with the filters and partitions as sh1_reset_selector() leaves them:
+ * E0 goes through filter 0 and changes it.
+ */
+static bool
+disc_check(void)
+{
+        if (!sh1_command(0xE100, 0x0000, 0x0000, 0x0000, 0) || !accepted() ||
+            ((sh1_answer[1] & 0xFF) != 4)) {
+                return false;
+        }
+
+        CD_HIRQ = (uint16_t)~SH1_EFLS;
+
+        if (!sh1_command(0xE000, 0x0000, 0x0000, 0x0000, 0) || !accepted()) {
+                return false;
+        }
+
+        /* The CD block gives a check 20 s, more than one wait does */
+        for (uint32_t i = 0; i < 4; i++) {
+                if (wait_flags(SH1_EFLS)) {
+                        return sh1_reset_selector();
+                }
+        }
+
+        return false;
+}
+
+/*
+ * The package goes to the loader as a module's goes to the extension: sectors in a partition, then a
+ * load job. But the loader does not outlive a load that succeeds. It installs the extension in its own
+ * place and leaves the card off, so there is no record to ask for, and the extension's own answer
+ * after 93 shows that it is there. A failed load leaves the loader on, which then answers instead.
+ */
+sh1_extension_t
+sh1_extension_start(uint8_t partition, const void *package, uint16_t sectors)
+{
+        loaded_t found = loaded();
+
+        if ((found == LOADED_NOTHING) && sh1_card_load()) {
+                found = loaded();
+        }
+
+        if ((found == LOADED_NOTHING) && disc_check()) {
+                found = loaded();
+        }
+
+        if (found == LOADED_NOTHING) {
+                return SH1_EXTENSION_NO_LOADER;
+        }
+
+        if (found == LOADED_LOADER) {
+                if (!sh1_put(partition, sectors, package) ||
+                    !sh1_submit(SH1_OP_LOAD, 0, (uint32_t)partition << 24)) {
+                        (void)sh1_delete(partition, 0, 0xFFFF);
+                        return SH1_EXTENSION_REFUSED;
+                }
+
+                /* Without MPED the load may still read the package, so it stays */
+                if (!wait_flags(SH1_MPED)) {
+                        return SH1_EXTENSION_REFUSED;
+                }
+
+                (void)sh1_delete(partition, 0, 0xFFFF);
+
+                if (loaded() != LOADED_EXTENSION) {
+                        return SH1_EXTENSION_REFUSED;
+                }
+        }
+
+        return SH1_EXTENSION_READY;
 }
 
 sh1_library_t
