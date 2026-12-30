@@ -155,7 +155,9 @@ typedef enum {
  * - The partition holds nothing else, and is empty again afterwards, but for a load that never
  *   ended, which may still read the package.
  * - A disc change or a CD block reset takes the extension away again. Its modules go with it.
- * - Without a loader the CD block is left as a program finds it, with any MPEG card turned off.
+ * - Without a loader any MPEG card is left turned off, and the disc has been checked again if it had
+ *   passed before. A disc that fails that check is locked: the CD block gives none of its sectors
+ *   until a check starts again.
  */
 sh1_extension_t sh1_extension_start(uint8_t partition, const void *package, uint16_t sectors);
 
